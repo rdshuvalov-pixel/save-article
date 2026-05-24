@@ -1,0 +1,21 @@
+# Параметры навыка save-article (секреты — только в .env)
+
+name: save-article
+version: "1.0.0"
+
+# Куда сохранять .md локально (относительно корня навыка, если не абсолютный)
+output_dir: ./articles
+
+# URL по умолчанию для save-article.js без аргументов
+default_url: https://habr.com/ru/news/1018220/
+
+# LLM (OpenRouter)
+llm_model: qwen/qwen3.6-35b-a3b
+llm_max_tokens: 8000
+
+# Задержка между URL в batch (мс)
+fetch_delay_ms: 1500
+request_timeout_ms: 30000
+
+# Заголовок файла
+title_max_length: 70

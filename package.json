@@ -1,0 +1,22 @@
+{
+  "name": "save-article",
+  "version": "1.0.0",
+  "description": "Hermes skill: fetch article HTML, LLM cleanup, save markdown, upload WebDAV",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "save": "node scripts/save-article.js",
+    "save:batch": "node scripts/save-article-batch.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "axios": "^1.9.0",
+    "dotenv": "^16.5.0",
+    "jsdom": "^26.1.0",
+    "turndown": "^7.2.0",
+    "webdav": "^5.8.0"
+  }
+}
