@@ -1,48 +1,69 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createClient } from "webdav";
-import { buildFilename } from "./slug.js";
+import { buildArticlePaths } from "./md-builder.js";
 
-export function formatArticleFile({ title, markdown, sourceUrl }) {
-  const lines = [`# ${title}`, ""];
-  if (sourceUrl) {
-    lines.push(`Источник: ${sourceUrl}`, "");
-  }
-  lines.push(markdown);
-  return `${lines.join("\n").trim()}\n`;
-}
-
-export async function saveLocal(config, title, body) {
-  await fs.mkdir(config.outputDir, { recursive: true });
-  const filename = buildFilename(title);
-  const filePath = path.join(config.outputDir, filename);
+export async function saveLocal(config, title, body, date = new Date()) {
+  const { slug, month, filename } = buildArticlePaths(title, date);
+  const dir = path.join(config.outputDir, month);
+  await fs.mkdir(dir, { recursive: true });
+  const filePath = path.join(dir, filename);
   await fs.writeFile(filePath, body, "utf8");
-  return filePath;
+  return { filePath, slug, month, filename };
 }
 
-export async function uploadWebdav(config, localPath, title) {
-  const { url, user, pass, remotePath } = config.webdav;
+async function ensureDirectory(client, remotePath) {
+  try {
+    await client.createDirectory(remotePath, { recursive: true });
+  } catch {
+    // каталог уже есть
+  }
+}
+
+export async function uploadArticle({
+  config,
+  mdPath,
+  assetsDir,
+  slug,
+  month,
+}) {
+  const { url, user, pass, articlesRoot } = config.webdav;
   if (!url || !user || !pass) {
     throw new Error("WEBDAV_URL, WEBDAV_USER, WEBDAV_PASS обязательны для выгрузки");
   }
 
   const client = createClient(url, { username: user, password: pass });
-  const filename = path.basename(localPath);
-  const remoteFile = remotePath ? `${remotePath}/${filename}` : filename;
+  const remoteBase = `${articlesRoot}/${month}/${slug}`;
+  const remoteMd = `${remoteBase}/${slug}.md`;
+  const remoteAssets = `${remoteBase}/_assets`;
 
-  const body = await fs.readFile(localPath);
+  await ensureDirectory(client, remoteBase);
+  await ensureDirectory(client, remoteAssets);
+
+  const mdBody = await fs.readFile(mdPath);
+  await client.putFileContents(remoteMd, mdBody, { overwrite: true });
+
   try {
-    if (remotePath) {
-      try {
-        await client.createDirectory(remotePath, { recursive: true });
-      } catch {
-        // каталог уже есть
-      }
+    const files = await fs.readdir(assetsDir);
+    for (const file of files) {
+      const localFile = path.join(assetsDir, file);
+      const stat = await fs.stat(localFile);
+      if (!stat.isFile()) continue;
+      const body = await fs.readFile(localFile);
+      await client.putFileContents(`${remoteAssets}/${file}`, body, { overwrite: true });
     }
-    await client.putFileContents(remoteFile, body, { overwrite: true });
   } catch (err) {
-    throw new Error(`WebDAV upload failed (${remoteFile}): ${err.message}`);
+    if (err.code !== "ENOENT") throw err;
   }
 
-  return remoteFile;
+  return remoteBase;
+}
+
+export async function cleanupTmp(tmpDir, slug) {
+  const dir = path.join(tmpDir, slug);
+  try {
+    await fs.rm(dir, { recursive: true, force: true });
+  } catch {
+    // ignore
+  }
 }

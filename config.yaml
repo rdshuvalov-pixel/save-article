@@ -9,9 +9,17 @@ output_dir: ./articles
 # URL по умолчанию для save-article.js без аргументов
 default_url: https://habr.com/ru/news/1018220/
 
-# LLM (OpenRouter)
+# LLM — провайдер: openrouter | anthropic | openai
+llm_provider: openrouter
 llm_model: qwen/qwen3.6-35b-a3b
 llm_max_tokens: 8000
+# llm_base_url: http://localhost:11434/v1
+
+# Изображения
+image_max_size_mb: 10
+
+# WebDAV
+webdav_articles_root: Articles
 
 # Задержка между URL в batch (мс)
 fetch_delay_ms: 1500

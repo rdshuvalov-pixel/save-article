@@ -1,38 +1,62 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import { fetchHtml } from "./fetch.js";
-import { htmlToMarkdown } from "./parse.js";
+import { extractArticle } from "./parse.js";
+import { downloadAll, getAssetsDir } from "./image-downloader.js";
 import { cleanMarkdownWithLlm } from "./llm-clean.js";
-import { formatArticleFile, saveLocal, uploadWebdav } from "./storage.js";
+import { buildArticleMarkdown, buildArticlePaths } from "./md-builder.js";
+import { saveLocal, uploadArticle, cleanupTmp } from "./storage.js";
 
 /**
- * Полный пайплайн: fetch → parse → LLM → save → WebDAV.
+ * Полный пайплайн: fetch → extract → images → LLM → save → WebDAV.
  */
 export async function processArticle(url, config, { skipWebdav = false } = {}) {
   const html = await fetchHtml(url, config.requestTimeoutMs);
-  const parsed = htmlToMarkdown(html, config.titleMaxLength);
-  parsed.sourceUrl = url;
+  const extracted = extractArticle(html, url, config.titleMaxLength);
+  const { slug } = buildArticlePaths(extracted.title);
+  const tmpDir = config.tempDir;
 
-  const cleanedMarkdown = await cleanMarkdownWithLlm(
-    parsed.markdown,
-    parsed.title,
-    config
-  );
-
-  const body = formatArticleFile({
-    title: parsed.title,
-    markdown: cleanedMarkdown,
-    sourceUrl: parsed.sourceUrl,
+  const imageMap = await downloadAll(extracted.images, {
+    tmpDir,
+    slug,
+    maxSizeMb: config.imageMaxSizeMb,
+    timeoutMs: config.requestTimeoutMs,
   });
 
-  const localPath = await saveLocal(config, parsed.title, body);
-  let remotePath = null;
+  const cleanedMarkdown = await cleanMarkdownWithLlm(
+    extracted.markdown,
+    extracted.title,
+    config,
+    imageMap
+  );
+
+  const body = buildArticleMarkdown({
+    title: extracted.title,
+    sourceUrl: url,
+    cleanedText: cleanedMarkdown,
+  });
+
+  const { filePath, month } = await saveLocal(config, extracted.title, body);
+  const assetsDir = getAssetsDir(tmpDir, slug);
+
+  let webdavPath = null;
   if (!skipWebdav) {
-    remotePath = await uploadWebdav(config, localPath, parsed.title);
+    webdavPath = await uploadArticle({
+      config,
+      mdPath: filePath,
+      assetsDir,
+      slug,
+      month,
+    });
   }
 
+  await cleanupTmp(tmpDir, slug);
+
   return {
-    title: parsed.title,
-    localPath,
-    remotePath,
+    title: extracted.title,
+    localPath: filePath,
+    webdavPath,
+    imageCount: imageMap.size,
     chars: body.length,
   };
 }

@@ -21,7 +21,7 @@ async function main() {
     try {
       const result = await processArticle(url, config);
       results.push({ url, ok: true, ...result });
-      console.log(`  → ${result.localPath}`);
+      console.log(`  → ${result.webdavPath || result.localPath}`);
     } catch (err) {
       results.push({ url, ok: false, error: err.message });
       console.error(`  → ${err.message}`);

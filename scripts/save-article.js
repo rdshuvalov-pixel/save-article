@@ -9,10 +9,11 @@ async function main() {
   console.log(`[save-article] ${url}`);
   try {
     const result = await processArticle(url, config);
-    console.log(`[ok] ${result.title}`);
-    console.log(`  local:  ${result.localPath}`);
-    console.log(`  webdav: ${result.remotePath}`);
-    console.log(`  size:   ${result.chars} chars`);
+    console.log(`Статья «${result.title}» сохранена → ${result.webdavPath || result.localPath}`);
+    console.log(`  local:   ${result.localPath}`);
+    console.log(`  webdav:  ${result.webdavPath || "(skipped)"}`);
+    console.log(`  images:  ${result.imageCount}`);
+    console.log(`  size:    ${result.chars} chars`);
   } catch (err) {
     console.error(`[error] ${err.message}`);
     process.exit(1);

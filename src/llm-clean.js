@@ -1,23 +1,46 @@
-import axios from "axios";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createLlmClient } from "./llm/index.js";
+import { stripCodeFences } from "./llm/utils.js";
 
-const SYSTEM_PROMPT = `Ты редактор статей. На входе — черновой markdown, снятый с веб-страницы.
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-Задача: вернуть ТОЛЬКО очищенный markdown статьи, без пояснений и без обёртки в code fence.
+let cachedPrompt = null;
 
-Сделай:
-- убери навигацию, рекламу, подписи к картинкам-мусору, дубли заголовков
-- удали все гиперссылки (оставь текст ссылки без URL)
-- удали все изображения и markdown-картинки (![]())
-- сохрани структуру: один H1 (заголовок), далее абзацы и списки
-- нормализуй пробелы и пустые строки (максимум одна пустая строка подряд)
-- язык и смысл статьи не меняй, не сокращай радикально
+function loadSystemPrompt(root) {
+  if (cachedPrompt) return cachedPrompt;
+  const promptPath = path.join(root, "prompts", "clean_article.txt");
+  cachedPrompt = fs.readFileSync(promptPath, "utf8").trim();
+  return cachedPrompt;
+}
 
-Если вход пустой — верни пустую строку.`;
+/**
+ * Заменяет PLACEHOLDER:url на локальные пути _assets/filename.
+ */
+export function replaceImagePlaceholders(text, imageMap) {
+  let result = text;
 
-export async function cleanMarkdownWithLlm(markdown, title, config) {
-  if (!config.openrouterApiKey) {
-    throw new Error("OPENROUTER_API_KEY не задан — LLM-очистка обязательна перед сохранением");
+  for (const [originalUrl, filename] of imageMap.entries()) {
+    const localPath = `_assets/${filename}`;
+    const escaped = originalUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    result = result.replace(new RegExp(`PLACEHOLDER:${escaped}`, "g"), localPath);
+    result = result.replace(
+      new RegExp(`!\\[([^\\]]*)\\]\\(${escaped}\\)`, "g"),
+      `![$1](${localPath})`
+    );
   }
+
+  // Оставшиеся PLACEHOLDER — убрать битые картинки
+  result = result.replace(/!\[[^\]]*\]\(PLACEHOLDER:[^)]+\)/g, "");
+  result = result.replace(/PLACEHOLDER:[^\s)]+/g, "");
+
+  return result;
+}
+
+export async function cleanMarkdownWithLlm(markdown, title, config, imageMap = new Map()) {
+  const client = createLlmClient(config);
+  const system = loadSystemPrompt(config.root);
 
   const userMessage = `Заголовок: ${title}
 
@@ -25,53 +48,6 @@ export async function cleanMarkdownWithLlm(markdown, title, config) {
 
 ${markdown}`;
 
-  const payload = {
-    model: config.llmModel,
-    max_tokens: config.llmMaxTokens,
-    reasoning: { enabled: false },
-    messages: [
-      { role: "system", content: SYSTEM_PROMPT },
-      { role: "user", content: userMessage },
-    ],
-  };
-
-  let response;
-  try {
-    response = await axios.post("https://openrouter.ai/api/v1/chat/completions", payload, {
-      timeout: 120000,
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${config.openrouterApiKey}`,
-        "HTTP-Referer": "https://github.com/hermes-agent/save-article",
-        "X-Title": "Hermes Save Article",
-      },
-    });
-  } catch (err) {
-    const detail = err.response?.data ? JSON.stringify(err.response.data) : err.message;
-    throw new Error(`OpenRouter: ${detail}`);
-  }
-
-  const message = response.data?.choices?.[0]?.message;
-  const content = extractContent(message);
-  if (!content?.trim()) {
-    throw new Error("OpenRouter вернул пустой ответ");
-  }
-  return stripCodeFences(content.trim());
-}
-
-function extractContent(message) {
-  if (!message) return "";
-  if (typeof message.content === "string") return message.content;
-  if (Array.isArray(message.content)) {
-    return message.content
-      .filter((p) => p.type === "text" && p.text)
-      .map((p) => p.text)
-      .join("\n");
-  }
-  return "";
-}
-
-function stripCodeFences(text) {
-  const m = text.match(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/);
-  return m ? m[1].trim() : text;
+  const cleaned = await client.chat({ system, user: userMessage });
+  return replaceImagePlaceholders(stripCodeFences(cleaned), imageMap);
 }
